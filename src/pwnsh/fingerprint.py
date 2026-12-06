@@ -34,6 +34,24 @@ def validate_target(host: str, port: int) -> str | None:
 # noise - the reply reads like a command you'd have typed anyway.
 _PROBE_SH = "id; uname -a"
 
+# Cap on how much of a target's reply the fingerprint parser will hold. `id` and
+# `uname -a` answer in the first few hundred bytes, so anything past this is
+# noise (or a honeypot flooding us). Without the cap, _on_data grew an unbounded
+# buffer AND re-decoded + re-scanned the whole thing on every 4 KB chunk — a
+# target that streams during the probe window without ever emitting `uid=`/a
+# uname line turned that into quadratic CPU on the event loop, freezing the TUI.
+_MAX_FP_BYTES = 65536
+
+# Target-controlled fields (user, hostname, kernel) are shown in the status bar
+# and sidebar, which are single-line widgets. Strip control bytes and clip the
+# length so a crafted MOTD/prompt can't inject terminal escapes or newlines into
+# that chrome (the raw session pane still shows the unfiltered output).
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_field(value: str, limit: int = 128) -> str:
+    return _CTRL_RE.sub("", value)[:limit]
+
 _UID_RE = re.compile(r"uid=\d+\(([^)]+)\)")
 # uname -a starts with the kernel name then the nodename (hostname). Anchored per
 # line so a surrounding prompt or MOTD doesn't throw the parse off.
@@ -58,28 +76,49 @@ class Fingerprinter:
         self._done = asyncio.Event()
         self._got_user = False
         self._got_os = False
+        self._full = False  # buffer hit _MAX_FP_BYTES without a full match
 
     def _on_data(self, session: Session, data: bytes) -> None:
-        self._buf += data
-        self._parse(self._buf.decode("utf-8", errors="replace"))
+        if self._full:
+            return
+        room = _MAX_FP_BYTES - len(self._buf)
+        if room <= 0:
+            self._full = True
+            return
+        self._buf += data[:room]
+        before = (self._got_user, self._got_os)
+        # Decode is bounded to the capped buffer, and we stop entirely once it is
+        # full — so this is O(_MAX_FP_BYTES) total, not O(n²) over a flood.
+        changed = self._parse(self._buf.decode("utf-8", errors="replace"))
+        # Persist meta only when a field actually changed, not once per chunk — a
+        # full JSON rewrite per 4 KB was pointless disk churn under a flood.
+        if changed:
+            self.session.save_meta()
         if self._got_user and self._got_os:
             self._done.set()
+        elif (self._got_user, self._got_os) == before and len(self._buf) >= _MAX_FP_BYTES:
+            self._full = True
 
-    def _parse(self, text: str) -> None:
+    def _parse(self, text: str) -> bool:
+        """Parse user/OS/hostname out of ``text``. Returns True if a field was
+        newly filled in this call."""
         fp = self.session.fingerprint
+        changed = False
         if not self._got_user:
             m = _UID_RE.search(text)
             if m:
-                fp.user = m.group(1)
+                fp.user = _clean_field(m.group(1))
                 self._got_user = True
+                changed = True
         if not self._got_os:
             m = _UNAME_RE.search(text)
             if m:
-                fp.kernel = m.group(0).strip()
+                fp.kernel = _clean_field(m.group(0).strip())
                 fp.os = _guess_os(m.group(1))
-                fp.hostname = m.group(2)
+                fp.hostname = _clean_field(m.group(2))
                 self._got_os = True
-        self.session.save_meta()
+                changed = True
+        return changed
 
     async def run(self, timeout: float = 4.0) -> bool:
         self.session.add_data_hook(self._on_data)

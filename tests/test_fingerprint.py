@@ -5,13 +5,51 @@ import contextlib
 import re
 
 from pwnsh.fingerprint import (
+    _MAX_FP_BYTES,
     Fingerprinter,
     PtyUpgrader,
     _guess_os,
     pty_upgrade_payload,
 )
 from pwnsh.listener import TCPListener
-from pwnsh.session import SessionRegistry
+from pwnsh.session import Fingerprint, SessionRegistry
+
+
+class _FakeSession:
+    """Minimal stand-in for Fingerprinter unit tests (no socket)."""
+
+    def __init__(self) -> None:
+        self.fingerprint = Fingerprint()
+        self.meta_saves = 0
+
+    def save_meta(self) -> None:
+        self.meta_saves += 1
+
+
+def test_fingerprinter_caps_buffer_and_skips_meta_under_a_flood():
+    """A honeypot that streams during the probe window without ever sending
+    uid=/a uname line must not grow the buffer without bound or rewrite meta.json
+    per chunk (the pre-fix behaviour re-decoded quadratically and froze the TUI)."""
+    fp = Fingerprinter(_FakeSession())  # type: ignore[arg-type]
+    for _ in range(100):  # ~800 KB of noise
+        fp._on_data(fp.session, b"x" * 8192)
+    assert fp._full is True
+    assert len(fp._buf) <= _MAX_FP_BYTES
+    assert fp.session.meta_saves == 0      # nothing parsed -> no disk writes
+    assert not fp._done.is_set()
+
+
+def test_fingerprinter_neutralizes_control_bytes_in_fields():
+    """user/hostname are shown in the single-line status chrome, so terminal
+    escapes / newlines from a crafted reply must be stripped."""
+    fp = Fingerprinter(_FakeSession())  # type: ignore[arg-type]
+    fp._on_data(
+        fp.session,
+        b"uid=0(ro\x1b[31mot) gid=0\nLinux ho\x07st 6.0 x86_64 GNU/Linux\n",
+    )
+    assert "\x1b" not in fp.session.fingerprint.user
+    assert fp.session.fingerprint.hostname == "host"
+    assert fp.session.meta_saves >= 1
 
 
 def test_guess_os_maps_uname_strings():

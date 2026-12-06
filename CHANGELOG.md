@@ -6,6 +6,42 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
+A review pass over transfers, the fingerprint path, and resource bounds.
+
+### Fixed
+- **File transfer survives a PTY-upgraded shell.** `/get` and `/put` wrapped
+  their sentinels so the markers are contiguous only in the target's *output*,
+  never in a command line a PTY echoes back. Before this, over a shell that
+  echoes input (anything after `/pty` or `Ctrl+U`), `/get` locked onto the
+  echoed command and wrote a corrupt file, and `/put` silently skipped its
+  sha256 verification. Same split-marker trick the remote path completer already
+  used.
+- **`/get` now verifies the download.** The target hashes the file and pwnsh
+  re-hashes what it decoded; a mismatch fails the transfer and saves nothing,
+  instead of landing corrupt bytes in loot. (`/put` already verified.)
+- **`/get <path>/..` no longer reports a false success.** A remote path whose
+  basename is `.` / `..` / empty now falls back to a generated loot name rather
+  than resolving to the loot directory itself (where the link silently failed
+  but success was still reported).
+
+### Security / hardening
+- **Fingerprint no longer freezes the TUI on a hostile target.** The connect-time
+  probe parser capped its buffer, stopped re-decoding the whole thing on every
+  chunk, and stopped rewriting `meta.json` per chunk — a honeypot streaming
+  output without a `uid=`/uname line used to drive quadratic CPU on the event
+  loop and unbounded memory.
+- **`/get` buffer is bounded** (`MAX_COLLECT_BYTES`, 128 MiB) so a target that
+  streams forever without an end marker aborts instead of exhausting memory.
+- **Target-supplied fingerprint fields are stripped of control bytes** before
+  they reach the single-line status chrome (the raw pane still shows everything).
+- The rendered output pane is capped at 10k lines so a noisy shell can't grow
+  the widget without bound (searchable history still lives in the session
+  scrollback deque).
+- `SECURITY.md` documents the remaining by-design resource limits (on-disk log
+  growth, connection floods, spoofable UDP sources).
+
 ## [0.8.0] - 2026-11-08
 
 ### Added

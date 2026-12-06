@@ -21,6 +21,13 @@ MAX_ARCHIVE_LOG_BYTES = 10 * 1024 * 1024  # 10 MB
 # against a noisy scanner hammering the listener.
 MAX_CONCURRENT_SESSIONS = 512
 
+# Upper bound on the bytes a single /get (or /put confirmation) will buffer from
+# the target before giving up. A /get collects the whole base64 response in
+# memory until the end marker; without a cap a honeypot that streams forever
+# (never sending the marker) would OOM pwnsh. 128 MiB of base64 is ~96 MiB of
+# file — far above any realistic loot pull over a reverse shell.
+MAX_COLLECT_BYTES = 128 * 1024 * 1024
+
 
 def ensure_dirs() -> None:
     """Create the runtime data dirs with tight permissions.

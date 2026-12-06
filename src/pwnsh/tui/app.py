@@ -145,6 +145,12 @@ CONSOLE_THEME = Theme(
 
 _NO_BLINK = Style(blink=False, blink2=False)
 
+# Upper bound on lines kept in the rendered output pane (the RichLog widget).
+# The searchable per-session history lives in Session.scrollback (a bounded
+# deque); this only caps what the on-screen widget retains so a noisy shell
+# can't grow it without limit. Repainted from the deque on every switch.
+_PANE_MAX_LINES = 10_000
+
 
 def _ansi_to_text(text: str) -> Text:
     """Render terminal output as Rich Text with blink neutralized.
@@ -301,7 +307,16 @@ class PwnshApp(App):
             with Vertical(id="sidebar"):  # border-title set in on_mount
                 yield DataTable(id="sessions", cursor_type="row", zebra_stripes=False)
             with Vertical(id="main"):  # border-title tracks the live session
-                yield _ScrollbackLog(id="scrollback", wrap=True, highlight=False, markup=False)
+                yield _ScrollbackLog(
+                    id="scrollback", wrap=True, highlight=False, markup=False,
+                    # Bound the widget's own line buffer. Without this it keeps
+                    # every line a session ever streamed, so one noisy shell (a
+                    # `yes`, a big `cat`) grows it until the TUI bogs down and
+                    # memory balloons. The searchable history lives in the
+                    # session scrollback deque (also bounded); this is just the
+                    # rendered pane, repainted from that deque on every switch.
+                    max_lines=_PANE_MAX_LINES,
+                )
                 with Horizontal(id="prompt-row"):
                     yield Static(">", id="prompt-prefix", markup=True)
                     yield Input(

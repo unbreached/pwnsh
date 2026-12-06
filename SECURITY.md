@@ -35,6 +35,22 @@ deserialization issues.
 Out of scope: that pwnsh can, by design, interact with and control a remote
 shell — that is the whole point of the tool, not a vulnerability.
 
+## Known resource limits
+
+These are bounded by design but worth knowing when a target is hostile:
+
+- **On-disk session logs grow with target output.** Each session streams to
+  `~/.pwnsh/sessions/*.log` / `*.cast` with no per-file size cap, so a target
+  that floods output grows those files until you kill the session or run out of
+  disk. The in-memory scrollback, fingerprint buffer, and `/get` buffer are all
+  capped; the on-disk record is not.
+- **A connection flood creates one session (3 small files) per connection** up
+  to `MAX_CONCURRENT_SESSIONS` (512) live at once. A scanner hammering the port
+  leaves archived entries you can clear with `/prune`.
+- **UDP sources (`--udp`) are spoofable and virtual sessions never auto-close.**
+  UDP has no handshake, so a spoofed-source flood can fill the session table up
+  to the cap. Kill or `/prune` them, or run without `--udp` if you don't need it.
+
 ## Supported versions
 
 Fixes land on the latest released version. Pin a version if you need

@@ -124,11 +124,13 @@ def test_get_with_degenerate_remote_uses_safe_loot_name(loot_dir, free_port):
                             return
                         buf += data
                         text = buf.decode(errors="replace")
-                        m_b = re.search(r"@@PWX_GET_BEGIN_[0-9a-f]+@@", text)
-                        m_e = re.search(r"@@PWX_GET_END_[0-9a-f]+@@", text)
-                        if m_b and m_e and b"<H>" not in buf:
+                        # markers are split in the command (echo-proof); extract
+                        # the token and reply with the contiguous output form.
+                        m = re.search(r'@@""([0-9a-f]+)B@@', text)
+                        if m and b"<H>" not in buf:
+                            tok = m.group(1)
                             b64 = base64.b64encode(payload).decode()
-                            reply = m_b.group(0) + "\n" + b64 + "\n" + m_e.group(0) + "\n"
+                            reply = f"@@{tok}B@@\n{b64}\n@@{tok}E@@\n"
                             w.write(reply.encode())
                             await w.drain()
                             buf += b"<H>"
